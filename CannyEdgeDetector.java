@@ -11,6 +11,9 @@ import java.util.Queue;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 
+/**
+ * Implements the custom Canny Edge Detection algorithm to extract edges from received images.
+ */
 public class CannyEdgeDetector {
     public double sigma;
     public double highThresholdRatio;
@@ -18,18 +21,7 @@ public class CannyEdgeDetector {
     public float strong = 255.0f;
     public float weak = 100.0f;
     public float blank = 0.0f;
-
-    // Z-score cutoff for the color background mask. Tune: lower if object pixels
-    // are being eaten as background, raise if boundary/shadow reads as object.
     public float colorZThreshold = 4.0f;
-
-    // Shadow handling (hue-aware). The contact shadow in the tight gap where the
-    // object meets the mat crushes toward black: it KEEPS the mat's hue but loses
-    // saturation, so the saturation term in zdist pushes it over the threshold and
-    // it reads as object (the little tail under the brick). Rather than a blanket
-    // "dark = background" floor (which would also eat dark OBJECT parts), we accept
-    // a dark pixel as background ONLY IF its hue still matches the mat within
-    // shadowHueTol. That's "a darker shade of the poster colour is still poster."
     public float shadowBrightnessCeil = 0.35f;  // only pixels dimmer than this are considered shadow
     public float shadowHueTol         = 0.06f;  // hue must be within this of the mat hue (0..1, wraps)
 
@@ -45,18 +37,33 @@ public class CannyEdgeDetector {
             {1,2,1}
     };
 
+    /**
+     * Constructor for CannyEdgeDetector class creating a CannyEdgeDetector object with specified parameters.
+     * @param sigma
+     * @param highThresholdRatio
+     * @param lowThresholdRatio
+     */
     public CannyEdgeDetector(double sigma, double highThresholdRatio, double lowThresholdRatio) {
         this.sigma = sigma;
         this.highThresholdRatio = highThresholdRatio;
         this.lowThresholdRatio = lowThresholdRatio;
     }
 
+    /**
+     * The default constructor for CannyEdgeDetector, initializing default/basic values for all parameters.
+     */
     public CannyEdgeDetector(){
         this.sigma = 2.2;
         this.highThresholdRatio = 140.0;
         this.lowThresholdRatio = 60.0;
     }
 
+    /**
+     * Convers a given BufferedImage to a 2D array of grayscale pixel values.
+     * Done in order to perform successful edge detection; edge-detection algorithm relies on difference in gray-scale values.
+     * @param image
+     * @return
+     */
     public float[][] toGrayscale(BufferedImage image) {
         BufferedImage grey = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_BYTE_GRAY);
         Graphics g = grey.getGraphics();
@@ -78,6 +85,12 @@ public class CannyEdgeDetector {
         return result;
     }
 
+    /**
+     * Applies a Gaussian blur to the grayscale image to reduce unwanted sharpness/noise that interferes with 
+     * edge detection. Done by convolving image with Gaussian kernel.
+     * @param grayscale
+     * @return
+     */
     public float[][] applyGaussianBlur(float[][] grayscale) {
 
         int kernelSize = 2 * (int) (3 * sigma) + 1;
@@ -133,6 +146,11 @@ public class CannyEdgeDetector {
         return blurred;
     }
 
+    /**
+     * Computes the magnitude of the gradient at each pixel location after Gaussian blurring.
+     * @param blurred
+     * @return
+     */
     public float[][] computeGradientMagnitude(float[][] blurred) {
 //        int[][] Gx = {{-1,0,1},
 //                {-2,0,2},
@@ -176,6 +194,11 @@ public class CannyEdgeDetector {
         return gradient;
     }
 
+    /**
+     * Computes the angle of the gradient at each pixel location after Gaussian blurring.
+     * @param blurred
+     * @return
+     */
     public float[][] computeGradientAngle(float[][] blurred) {
 //        int[][] Gx = {{-1,0,1},
 //                {-2,0,2},
@@ -225,6 +248,14 @@ public class CannyEdgeDetector {
 
     }
 
+    /**
+     * Helper method for computing the Sobel gradient sums in both the x and y directions 
+     * at a given (y,x) pixel location (for the blurred image).
+     * @param blurred
+     * @param y
+     * @param x
+     * @return
+     */
     public float[] computeSobel(float[][] blurred, int y, int x) {
 
         float gradientSumX = 0.0f;
@@ -232,17 +263,22 @@ public class CannyEdgeDetector {
 
         for (int i = 0; i < 3; i++) {
             for (int j = 0; j < 3; j++) {
-
                 float surrounding = blurred[y + i - 1][x + j - 1];
-
-                gradientSumX += surrounding * Gx[i][j];
-                gradientSumY += surrounding * Gy[i][j];
+                gradientSumX+=surrounding * Gx[i][j];
+                gradientSumY+=surrounding * Gy[i][j];
             }
         }
 
         return new float[]{gradientSumX, gradientSumY};
     }
 
+    /**
+     * Applies non-maximum suppression to thin the edges. Suppresses any pixel that is not a local maximum in
+     * the direction of the gradient.
+     * @param magnitude
+     * @param angle
+     * @return
+     */
     public float[][] applyNonMaxSuppression(float[][] magnitude, float[][] angle) {
         int height = magnitude.length;
         int width = magnitude[0].length;
@@ -252,6 +288,7 @@ public class CannyEdgeDetector {
                 float currMag = magnitude[y][x];
                 float currAng = angle[y][x];
                 float neighbor1, neighbor2;
+
 
                 if ((currAng >= 0 && currAng < 22.5) || (currAng>= 157.5 && currAng <= 180)){
                     neighbor1 = magnitude[y][x+1];
@@ -271,6 +308,8 @@ public class CannyEdgeDetector {
                 }
 
 
+
+
                 if((currMag >= neighbor1) && (currMag >= neighbor2)){
                     result[y][x] = currMag;
                 }
@@ -283,6 +322,11 @@ public class CannyEdgeDetector {
         return result;
     }
 
+    /**
+     * Catagories all pixels in the image as a strong edge, weak edge, or non-edge based on the threshold ratios. 
+     * @param suppressed
+     * @return
+     */
     public float[][] applyDoubleThreshold(float[][] suppressed) {
         int height = suppressed.length;
         int width = suppressed[0].length;
@@ -305,12 +349,16 @@ public class CannyEdgeDetector {
         return threshold;
     }
 
-    // This has the at least one advanced data structure (stack) due to dfs :)
+    /**
+     * Performs the edge tracking through hysteresis, which is the final process of the Canny
+     * Edge Detection algorithm. Ensures necessary weak edges are preserved.
+     * @param thresholded
+     * @return
+     */
     public float[][] applyHysteresis(float[][] thresholded) {
-        Stack<int[]> strongPixels = new Stack<>(); // <-- right here, Yippee!
+        Stack<int[]> strongPixels = new Stack<>(); // <-- right here, Yippee! NECESSARY DATA STRUCTURE
         int height = thresholded.length;
         int width = thresholded[0].length;
-
         float[][] finalEdges = new float[height][width];
 
         for (int i = 0; i < height; i++) {
@@ -347,13 +395,17 @@ public class CannyEdgeDetector {
                 }
             }
         }
-
         return finalEdges;
     }
 
-    // ORIGINAL thickener (radius hard-coded to 6). Kept for reference / thought process.
-    // Superseded by the parameterized lineThickener(finalEdges, radius) below, which
-    // detect() now calls with a thin radius so the color mask carries the silhouette.
+    /**
+     * Thickens the edges by a radius of 6 pixels in order to make them more visible and ensure they are represented in
+     * 3D viewer GUI. Not used in pipeline, for reference/thought process. Superseded by the parametrized
+     * lineThickener(finalEdges, radius) below, which detect() now calls with a thin radius so the color mask carries 
+     * the silhouette.
+     * @param finalEdges
+     * @return
+     */
     public float[][] lineThickener(float[][] finalEdges){
         int height = finalEdges.length;
         int width = finalEdges[0].length;
@@ -380,13 +432,17 @@ public class CannyEdgeDetector {
                 }
             }
         }
-
         return thickened;
     }
 
-    // NEW: parameterized thickener. With color fusion we only need a THIN wall
-    // (radius ~2) to stop the soft anti-aliased boundary from leaking inward,
-    // since the color mask carries the silhouette. A fat wall just eats the edge.
+    /**
+     * We need a thinner wall of radius approximately 2 to stop soft anti-aliased boundary from leaking inwards
+     * since the color mask carries the silhouette. A thicker radius is less-successful in displaying edges
+     * in more detail.
+     * @param finalEdges
+     * @param radius
+     * @return
+     */
     public float[][] lineThickener(float[][] finalEdges, int radius){
         int height = finalEdges.length;
         int width = finalEdges[0].length;
@@ -407,10 +463,15 @@ public class CannyEdgeDetector {
                 }
             }
         }
-
         return thickened;
     }
 
+    /**
+     * Removes edges that are within a certain percentage of the computed border
+     * of the image. Done to remove extraneous edges that are not part of the object/image.
+     * @param finalEdges
+     * @return
+     */
     public float[][] chop(float[][] finalEdges){
         int height = finalEdges.length;
         int width = finalEdges[0].length;
@@ -424,6 +485,12 @@ public class CannyEdgeDetector {
         return finalEdges;
     }
 
+    /**
+     * Estimates the noise level in the image by applying a Laplacian filter and calculating the
+     * variance of the response.
+     * @param grayscale
+     * @return
+     */
     public float estimateNoise(float[][] grayscale){
         int[][] lapKernel = {{0,1,0},
                 {1,-4,1},
@@ -542,41 +609,6 @@ public class CannyEdgeDetector {
     }
 
 
-    // ============================================================
-    //  COLOR FUSION: learn the mat color, build a hard color mask,
-    //  and flood fill gated by (color-is-mat AND not-an-edge).
-    //
-    //  v1 (kept in PI notes): modeled the mat in RGB and z-scored
-    //  Euclidean distance. PROBLEM: RGB couples brightness into the
-    //  color, so a shadow on the mat (dark murky pink) sits a huge
-    //  Euclidean distance from bright pink and got flagged as object
-    //  -> shadow blob welded onto the silhouette.
-    //
-    //  v2 (this version): model the mat in HSB and measure distance
-    //  on HUE + SATURATION only, ignoring BRIGHTNESS. A shadow keeps
-    //  its hue and (on a neon mat) most of its saturation, so it stays
-    //  background. Saturation also does the heavy lifting for rejecting
-    //  the OBJECT: white/gray/black object pixels have near-zero
-    //  saturation -> far from the vivid mat -> flagged object, even
-    //  though their hue is meaningless noise.
-    //
-    //  v3 (shadow tweak): the DEEP contact shadow in the gap where the
-    //  object meets the mat crushes toward black. It keeps the mat hue
-    //  but loses saturation, so the saturation term in zdist flags it
-    //  as object (the tail under the brick). Fix: a dark pixel whose
-    //  hue still matches the mat is accepted as "a darker shade of the
-    //  poster" -> background. Hue-gated so it can't eat dark OBJECT.
-    //
-    //  Two extra subtleties handled here:
-    //    - Hue is circular and neon pink (hue ~0.91) is near the 1.0
-    //      wrap, so the mean hue is a CIRCULAR mean (average unit
-    //      vectors, atan2 back) not a plain average, and hue distance
-    //      wraps at 0.5.
-    //    - Variance uses the deviation-from-mean form, not
-    //      (sumSq/n - mean^2), so there is no catastrophic-cancellation
-    //      risk on large n (also moot now that H,S are in [0,1]).
-    // ============================================================
-
     /** HSB model of the mat: circular-mean hue + mean saturation, with their std devs. */
     public static class BackgroundModel {
         public final float mh, ms;   // mean hue (circular), mean saturation
@@ -587,8 +619,9 @@ public class CannyEdgeDetector {
         }
     }
 
-    // RETAINED from v1 (RGB model): std-dev from running sums. No longer called now
-    // that variance is computed in deviation form inside fit(); kept for reference.
+    /** RETAINED from v1 (RGB model): std-dev from running sums. No longer called now
+     * that variance is computed in deviation form inside fit(); kept for reference.
+     */
     private float std(double sumSq, double sum, long n) {
         double var = sumSq / n - (sum / n) * (sum / n);
         if (var < 0) var = 0;
@@ -612,10 +645,8 @@ public class CannyEdgeDetector {
         float h = hsbBuf[0];   // hue 0..1
         float s = hsbBuf[1];   // saturation 0..1
         // brightness hsbBuf[2] intentionally ignored
-
         float dh = hueDist(h, m.mh) / m.sh;
         float ds = (s - m.ms) / m.ss;
-
         return (float) Math.sqrt(dh * dh + ds * ds);
     }
 
@@ -754,8 +785,9 @@ public class CannyEdgeDetector {
     }
 
 
-    // ORIGINAL flood fill (Canny-only). Still used as PASS 1 in detect() to get a
-    // rough background for sampling the mat color, then floodFillFused does pass 2.
+    /** Flood fill algorithm. Previously used for Canny-only, but still used as PASS 1 in detect()
+     * for getting a rough background for sampling the mat color. floodFillFused does PASS 2
+     */
     public boolean[][] floodFillFromCorners(float[][] edges) {
         int height = edges.length;
         int width = edges[0].length;
@@ -792,6 +824,11 @@ public class CannyEdgeDetector {
 
     // Morphological open (dilate then erode) on the edge map. Was written as an
     // alternative denoise step; never wired into detect(). Kept for thought process.
+    /**
+     * Morphological open (dilated)
+     * @param edges
+     * @return
+     */
     public float[][] denoise(float[][] edges) {
         int height = edges.length;
         int width = edges[0].length;
@@ -826,6 +863,12 @@ public class CannyEdgeDetector {
         return eroded;
     }
 
+    /**
+     * Converts the grayscale image back into BufferedImage format for output. 
+     * Not used in final pipeline, for testing purposes
+     * @param img
+     * @return
+     */
     public BufferedImage toBufferedImage(float[][] img) {
         int height = img.length;
         int width = img[0].length;
@@ -843,19 +886,23 @@ public class CannyEdgeDetector {
         return image;
     }
 
+    /**
+     * The main method which runs through Canny Edge Detection pipeline. Runs through all necessary methods 
+     * in order of the pipeline, then returns a binary mask of the detected edges.
+     */
     public BufferedImage detect(BufferedImage image) {
-        float[][] grayscale  = toGrayscale(image);
+        float[][] grayscale = toGrayscale(image);
         this.sigma = estimateNoise(grayscale);
-        float[][] blurred    = applyGaussianBlur(grayscale);
-        float[][] magnitude  = computeGradientMagnitude(blurred);
-        float[][] angle      = computeGradientAngle(blurred);
-        float[] thresholds       = adaptiveThresholds(magnitude);
-        this.lowThresholdRatio   = thresholds[0];
-        this.highThresholdRatio  = thresholds[1];
+        float[][] blurred = applyGaussianBlur(grayscale);
+        float[][] magnitude = computeGradientMagnitude(blurred);
+        float[][] angle = computeGradientAngle(blurred);
+        float[] thresholds = adaptiveThresholds(magnitude);
+        this.lowThresholdRatio = thresholds[0];
+        this.highThresholdRatio = thresholds[1];
         float[][] suppressed = applyNonMaxSuppression(magnitude, angle);
-        float[][] threshold  = applyDoubleThreshold(suppressed);
-        float[][] edges      = applyHysteresis(threshold);
-        float[][] chopped    = chop(edges);
+        float[][] threshold = applyDoubleThreshold(suppressed);
+        float[][] edges = applyHysteresis(threshold);
+        float[][] chopped = chop(edges);
 
         // OLD single-pass path (kept for reference):
         //   float[][] thickened  = lineThickener(chopped);     // radius 6
@@ -864,8 +911,8 @@ public class CannyEdgeDetector {
 
         // NEW two-pass color-fusion path:
         // Thin wall now: color carries the silhouette, the edge only crispens the boundary.
-        float[][] wall       = lineThickener(chopped, 2);
-        float[][] rechopped  = chop(wall);
+        float[][] wall = lineThickener(chopped, 2);
+        float[][] rechopped = chop(wall);
 
         // Pass 1: rough background from Canny alone, used only to sample the mat color.
         boolean[][] roughBg = floodFillFromCorners(rechopped);
@@ -875,11 +922,11 @@ public class CannyEdgeDetector {
 
         // Pass 2: hard color mask (now also accepts dark-but-mat-hued shadow), then
         // fused flood fill (mat-colored AND not an edge wall).
-        boolean[][] colorBg    = colorBackgroundMask(image, model, colorZThreshold);
+        boolean[][] colorBg = colorBackgroundMask(image, model, colorZThreshold);
         boolean[][] background = floodFillFused(rechopped, colorBg);
 
         int height = edges.length;
-        int width  = edges[0].length;
+        int width = edges[0].length;
         BufferedImage mask = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {

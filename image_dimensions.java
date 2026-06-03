@@ -4,6 +4,9 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Stack;
 
+/**
+ * Given the gray-scale image, finds the coin and the object. Performs image processing.
+ */
 public class image_dimensions {
     public final double refSize = 2.426;
     public double PPI;
@@ -11,7 +14,7 @@ public class image_dimensions {
     private double objectWidth, objectHeight;
 
 
-    /** calculates how circular a blob is to find the coin */
+    /** Calculates circularity of a blob is to determine whether it's the reference coin or not */
     double circularity(int[] b) {
         if (b[5] <= 0) return 0;
         return 4.0 * Math.PI * b[4] / ((double) b[5] * b[5]);
@@ -54,7 +57,6 @@ public class image_dimensions {
                         int cy = curr[0], cx = curr[1];
                         blob[4]++;
 
-
                         if (cx < blob[0]) blob[0] = cx;
                         if (cx > blob[2]) blob[2] = cx;
                         if (cy < blob[1]) blob[1] = cy;
@@ -64,7 +66,9 @@ public class image_dimensions {
                         if (cy == height-1 || img[cy+1][cx] != black) blob[5]++;
                         if (cx == 0        || img[cy][cx-1] != black) blob[5]++;
                         if (cx == width-1  || img[cy][cx+1] != black) blob[5]++;
-
+                        
+                        
+                        
                         // Check 4 neighbors for traversal
                         if (cy > 0 && img[cy-1][cx] == black && !visited[cy-1][cx]) { visited[cy-1][cx] = true; stack.push(new int[]{cy-1, cx}); }
                         if (cy < height-1 && img[cy+1][cx] == black && !visited[cy+1][cx]) { visited[cy+1][cx] = true; stack.push(new int[]{cy+1, cx}); }
@@ -78,7 +82,6 @@ public class image_dimensions {
                 }
             }
         }
-
         if (blobs.size() < 2) {
             PPI = 100;
             return;

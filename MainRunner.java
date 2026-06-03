@@ -6,16 +6,28 @@ import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.ArrayList;
 
+/**
+ * Main pipeline runner for entire project. Runs through all main processes of the pipeline in sequence.
+ */
 public class MainRunner {
 
     public final float voxelSizeCm = 0.1f;
     public final String[] directions = {"Front", "Back", "Left", "Right", "Top", "Bottom"};
     public File scanFolder;
 
+    /**
+     * Default constructor with no input parameters.
+     */
     public MainRunner() {
         this.scanFolder = getLatestScanFolder();
     }
 
+    /**
+     * Main method for running the pipeline. Performs all necessary processes in order.
+     * @return
+     * @throws IOException
+     * @throws InterruptedException
+     */
     public float[][][] runPipeline() throws IOException, InterruptedException {
         System.out.println("Processing scan: " + scanFolder.getName());
 
@@ -42,18 +54,10 @@ public class MainRunner {
             ImageIO.write(cannyMask, "png", new File(scanFolder, currDir + "_canny.png"));
             System.out.println("Canny mask saved.");
 
-            // Coin-based lateral calibration: PPI at the desk plane.
             image_dimensions dims = new image_dimensions();
             int[][] arr = dims.toArray(cannyMask);
             dims.pixelSize(arr);
             System.out.printf("PPI: %.2f px/cm%n", dims.PPI);
-
-            // Erase the coin from the mask so DepthPuller never sees it, regardless of
-            // where the coin sits (top/bottom/left/right). image_dimensions found the
-            // coin by circularity and exposed its bbox; we paint the background colour
-            // (white) over that box + a small buffer. Guard: only erase if a coin was
-            // actually found (coinMinX >= 0); otherwise the -1 sentinel would paint a
-            // garbage rectangle.
             if (dims.coinMinX >= 0) {
                 int buf = 5;
                 Graphics2D g2d = cannyMask.createGraphics();
@@ -65,18 +69,11 @@ public class MainRunner {
                         (dims.coinMaxY - dims.coinMinY) + 2 * buf
                 );
                 g2d.dispose();
-                // Save the erased mask so you can visually verify the coin is gone.
                 ImageIO.write(cannyMask, "png", new File(scanFolder, currDir + "_canny_erased.png"));
             } else {
                 System.out.println("    [MainRunner][WARN] No coin found for " + currDir
                         + " - PPI is unreliable and nothing was erased.");
             }
-
-            // DA3 depth + Option 1 coin/focal calibration. Returns the height map (cm)
-            // AND depth-corrected object dimensions (Problem 3): measured at the object's
-            // own depth plane instead of the coin's plane.
-            // Pass -1 for the cutoff: the coin is physically gone from the mask now, so
-            // DepthPuller needs no positional cropping.
             String heicPath = heicFile.exists() ? heicFile.getPath() : null;
             DepthPuller depth = new DepthPuller();
             DepthPuller.Result res = depth.run(jpegFile.getPath(), heicPath, cannyMask, dims.PPI, -1);
@@ -95,11 +92,13 @@ public class MainRunner {
         return voxelGrid;
     }
 
+    /**
+     * Builds the voxel grid by carving a solid block according to the silhouettes in each view's height map.
+     * @param heightMaps
+     * @param objectDimsCm
+     * @return
+     */
     public float[][][] buildVoxelGrid(float[][][] heightMaps, double[][] objectDimsCm) {
-        // Each physical axis is measured by four views that SHOULD agree. max() was
-        // latching onto whichever view had the most silhouette contamination (plug
-        // prongs sticking out, a ragged bottom-contact/shadow edge), inflating the
-        // dimension. median() rejects a single bad view instead of seeking it out.
         double objX = median4(objectDimsCm[0][0], objectDimsCm[1][0], objectDimsCm[4][0], objectDimsCm[5][0]);
         double objY = median4(objectDimsCm[0][1], objectDimsCm[1][1], objectDimsCm[2][1], objectDimsCm[3][1]);
         double objZ = median4(objectDimsCm[2][0], objectDimsCm[3][0], objectDimsCm[4][1], objectDimsCm[5][1]);
@@ -110,9 +109,6 @@ public class MainRunner {
 
         System.out.printf("Physical object size: %.2f x %.2f x %.2f cm%n", objX, objY, objZ);
         System.out.printf("Voxel grid: %d(X) x %d(Y) x %d(Z) = %,d voxels%n", gridX, gridY, gridZ, (long) gridX * gridY * gridZ);
-
-        // Seatbelt: if a bad calibration slips through and inflates a dimension, fail
-        // loudly with a readable message instead of a raw OutOfMemoryError mid-allocation.
         long voxelCount = (long) gridX * gridY * gridZ;
         if (voxelCount > 200_000_000L) {
             throw new RuntimeException("Voxel grid too large (" + voxelCount + " voxels). "
@@ -130,17 +126,12 @@ public class MainRunner {
                 }
             }
         }
-
-        // NOTE: stamp order intentionally maps Front-image -> stampLeft etc.
-        // (deliberate axis correction). Left unchanged from your version.
         stampLeft(heightMaps[0], solid, grid, gridX, gridY, gridZ);
         stampRight(heightMaps[1], solid, grid, gridX, gridY, gridZ);
         stampBack(heightMaps[2], solid, grid, gridX, gridY, gridZ);
         stampFront(heightMaps[3], solid, grid, gridX, gridY, gridZ);
         stampTop(heightMaps[4], solid, grid, gridX, gridY, gridZ);
         stampBottom(heightMaps[5], solid, grid, gridX, gridY, gridZ);
-
-        // Render the carved solid directly: 1 where solid, 0 where carved away.
         for (int gz = 0; gz < gridZ; gz++)
             for (int gy = 0; gy < gridY; gy++)
                 for (int gx = 0; gx < gridX; gx++)
@@ -149,6 +140,11 @@ public class MainRunner {
         return grid;
     }
 
+    /**
+     * Finds the bounding box of the object in the height map.
+     * @param heightMap
+     * @return
+     */
     private int[] objectBounds(float[][] heightMap) {
         int h = heightMap.length, w = heightMap[0].length;
         int minX = w, minY = h, maxX = -1, maxY = -1;
@@ -160,21 +156,31 @@ public class MainRunner {
                     if (y < minY) minY = y;
                     if (y > maxY) maxY = y;
                 }
-        if (maxX < 0) return new int[]{0, 0, w - 1, h - 1}; // fallback: whole image
+        if (maxX < 0) return new int[]{0, 0, w - 1, h - 1};
         return new int[]{minX, minY, maxX, maxY};
     }
 
     /**
-     * Boolean silhouette of a view at grid resolution: true where the object is.
-     * Maps each grid cell back to the heightMap through the object's bbox, then
-     * erodes by 1 cell so a single ragged-edge pixel (shadow tail, prong fringe)
-     * cannot punch a hole through the carve. gw x gh are the two grid axes this
-     * view spans. flipW mirrors the column axis, flipH mirrors the row axis.
-     */
+     * Returns a boolean map of the silhouette.
+     * @param heightMap
+     * @param gw
+     * @param gh
+     * @param flipW
+     * @return
+     */ 
     private boolean[][] silhouette(float[][] heightMap, int gw, int gh, boolean flipW) {
         return silhouette(heightMap, gw, gh, flipW, false);
     }
 
+    /**
+     * Returns a boolean map of the silhouette.
+     * @param heightMap
+     * @param gw
+     * @param gh
+     * @param flipW
+     * @param flipH
+     * @return
+     */
     private boolean[][] silhouette(float[][] heightMap, int gw, int gh, boolean flipW, boolean flipH) {
         int[] b = objectBounds(heightMap);
         int minX = b[0], minY = b[1], maxX = b[2], maxY = b[3];
@@ -193,7 +199,6 @@ public class MainRunner {
             }
         }
 
-        // Erode by 1 (4-neighbour): drop any object cell touching background.
         boolean[][] er = new boolean[gh][gw];
         for (int j = 0; j < gh; j++)
             for (int i = 0; i < gw; i++) {
@@ -205,12 +210,15 @@ public class MainRunner {
         return er;
     }
 
-    // Each stamp carves the FULL perpendicular column wherever the view sees
-    // background. A voxel survives only if every view's silhouette covers it ->
-    // the visual hull, which is solid (no strands). Depth is no longer used to
-    // place a per-pixel boundary; that per-pixel quantisation was what combed the
-    // solid into strands. (Old depth-slab + grid-height-write code removed.)
-
+    /**
+     * Stamps front view
+     * @param heightMap
+     * @param solid
+     * @param grid
+     * @param gridX
+     * @param gridY
+     * @param gridZ
+     */
     public void stampFront(float[][] heightMap, boolean[][][] solid, float[][][] grid, int gridX, int gridY, int gridZ) {
         boolean[][] occ = silhouette(heightMap, gridX, gridY, false); // spans X (cols), Y (rows)
         for (int gy = 0; gy < gridY; gy++)
@@ -220,6 +228,15 @@ public class MainRunner {
         System.out.println("Stamped: Front");
     }
 
+    /**
+     * Stamps back view
+     * @param heightMap
+     * @param solid
+     * @param grid
+     * @param gridX
+     * @param gridY
+     * @param gridZ
+     */
     public void stampBack(float[][] heightMap, boolean[][][] solid, float[][][] grid, int gridX, int gridY, int gridZ) {
         boolean[][] occ = silhouette(heightMap, gridX, gridY, true);  // mirrored in X
         for (int gy = 0; gy < gridY; gy++)
@@ -229,6 +246,15 @@ public class MainRunner {
         System.out.println("Stamped: Back");
     }
 
+    /**
+     * Stamps left view
+     * @param heightMap
+     * @param solid
+     * @param grid
+     * @param gridX
+     * @param gridY
+     * @param gridZ
+     */
     public void stampLeft(float[][] heightMap, boolean[][][] solid, float[][][] grid, int gridX, int gridY, int gridZ) {
         boolean[][] occ = silhouette(heightMap, gridZ, gridY, false); // spans Z (cols), Y (rows)
         for (int gy = 0; gy < gridY; gy++)
@@ -238,6 +264,15 @@ public class MainRunner {
         System.out.println("Stamped: Left");
     }
 
+    /**
+     * Stamps right view
+     * @param heightMap
+     * @param solid
+     * @param grid
+     * @param gridX
+     * @param gridY
+     * @param gridZ
+     */
     public void stampRight(float[][] heightMap, boolean[][][] solid, float[][][] grid, int gridX, int gridY, int gridZ) {
         boolean[][] occ = silhouette(heightMap, gridZ, gridY, true);  // mirrored in Z
         for (int gy = 0; gy < gridY; gy++)
@@ -247,6 +282,15 @@ public class MainRunner {
         System.out.println("Stamped: Right");
     }
 
+    /**
+     * Stamps top view
+     * @param heightMap
+     * @param solid
+     * @param grid
+     * @param gridX
+     * @param gridY
+     * @param gridZ
+     */
     public void stampTop(float[][] heightMap, boolean[][][] solid, float[][][] grid, int gridX, int gridY, int gridZ) {
         boolean[][] occ = silhouette(heightMap, gridX, gridZ, false, false); // spans X (cols), Z (rows)
         for (int gz = 0; gz < gridZ; gz++)
@@ -256,6 +300,15 @@ public class MainRunner {
         System.out.println("Stamped: Top");
     }
 
+    /**
+     * Stamps bottom view
+     * @param heightMap
+     * @param solid
+     * @param grid
+     * @param gridX
+     * @param gridY
+     * @param gridZ
+     */
     public void stampBottom(float[][] heightMap, boolean[][][] solid, float[][][] grid, int gridX, int gridY, int gridZ) {
         boolean[][] occ = silhouette(heightMap, gridX, gridZ, false, true);  // Z (rows) mirrored
         for (int gz = 0; gz < gridZ; gz++)
@@ -293,27 +346,27 @@ public class MainRunner {
 //        return latest;
 //    }
 
+    /**
+     * Returns the latest scan folder in the Downloads directory.
+     * This method is currently hardcoded to specific folder, should be modified in future.
+     * @return
+     */
     public File getLatestScanFolder() {
-        // 1. Hardcode the exact folder path for debugging
         File debugFolder = new File(System.getProperty("user.home") + "/Downloads/scan_1780114469352");
 
         if (!debugFolder.exists() || !debugFolder.isDirectory()) {
             throw new RuntimeException("Debug folder not found: " + debugFolder.getAbsolutePath());
         }
-
-        // 2. Clean up the folder before starting the run
         File[] allFiles = debugFolder.listFiles();
         if (allFiles != null) {
             for (int i = 0; i < allFiles.length; i++) {
                 File f = allFiles[i];
                 String name = f.getName();
 
-                // Define the files we want to KEEP
                 boolean isJpeg = name.endsWith(".jpeg");
                 boolean isHeic = name.endsWith(".heic");
                 boolean isZip = name.equals("upload.zip");
 
-                // If it's not one of our base images or the zip, nuke it
                 if (!isJpeg && !isHeic && !isZip) {
                     boolean deleted = f.delete();
                     if (deleted) {
@@ -329,6 +382,13 @@ public class MainRunner {
         return debugFolder;
     }
 
+    /**
+     * Checks the image's orientation and determines if rotation is necessary. If so, 
+     * performs rotation through rotateImage().
+     * @param imageFile
+     * @throws IOException
+     * @throws InterruptedException
+     */
     public void rotateIfNeeded(File imageFile) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder("exiftool", "-Orientation", "-n", imageFile.getPath());
         pb.redirectErrorStream(true);
@@ -364,6 +424,12 @@ public class MainRunner {
         System.out.println("Rotated " + degrees + "°: " + imageFile.getName());
     }
 
+    /**
+     * Rotates the given image by speficied amount of degrees. Run from rotateIfNeeded().
+     * @param src
+     * @param degrees
+     * @return
+     */
     public BufferedImage rotateImage(BufferedImage src, int degrees) {
         int w = src.getWidth();
         int h = src.getHeight();
@@ -381,7 +447,14 @@ public class MainRunner {
         return out;
     }
 
-
+    /**
+     * Returns the maximum of four input values.
+     * @param a
+     * @param b
+     * @param c
+     * @param d
+     * @return
+     */
     public double max4(double a, double b, double c, double d) {
         return Math.max(Math.max(a, b), Math.max(c, d));
     }

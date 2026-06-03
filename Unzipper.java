@@ -5,6 +5,9 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 //extracts images from a zip file
+/**
+ * Unzips the image from a zip file, specifically the one given by iPhone Apple Shortcuts via BatchImageServer.
+ */
 public class Unzipper {
 
     //unzips the files that iphone shortcut has

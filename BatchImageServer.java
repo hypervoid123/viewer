@@ -11,9 +11,13 @@ import java.io.InputStream;
 
 import java.net.InetSocketAddress;
 
-//recieves zipped scans from an iPhone shortcut --> saves --> extracts images
+/**
+ * Receives zipped scanes from an iPhone via the Apple Shortcuts app
+ * Saves the received file on the local machine
+ * Extracts the received images
+ * Communicates back to iPhone for success/failure in upload process
+ */
 public class BatchImageServer {
-
     //port number for server
     private static final int PORT = 5001;
     //host address
@@ -29,7 +33,10 @@ public class BatchImageServer {
         }
     }
 
-    //creates & starts the server
+    /**
+     * Creates and starts the BatchImageServer to listen for incoming POST requests containing zipped images.
+     * @throws IOException
+     */
     public static void startServer() throws IOException {
         InetSocketAddress address = new InetSocketAddress(HOST, PORT);
         HttpServer server = HttpServer.create(address, 0);
@@ -39,13 +46,19 @@ public class BatchImageServer {
         server.start();
     }
 
-    //prints when starting up
+    /**
+     * Startup message to indicate that the server is running and listening for
+     * incoming batch uploads via the local network.
+     */
     public static void printStartupMessage() {
         System.out.println("server started");
         System.out.println("Waiting for batch upload...");
     }
 
-    //gets zip file --> saves them --> extracts images
+    /**
+     * Receives the zip file and saves them onto the local device
+     * Extracts the images from the zip file and saves them in a new directory.
+     */
     public static class BatchHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
@@ -66,13 +79,21 @@ public class BatchImageServer {
             }
         }
 
-        //creates unique folder name w/ time stamp in milliseconds
+        /**
+         * Creates a unique folder name with time information (in milliseconds)
+         * to ensure that each batch upload is saved in a separate directory, with a unique name.
+         * @return
+         */ 
         public String createFolderName() {
             long time = System.currentTimeMillis();
             return "scan_" + time;
         }
 
-        //creates a directory to save the images directly in the "Downloads" folder in MacOS
+        /**
+         * Creates a new directory in the user's "Downloads" folder with the specified folder name in MacOS.
+         * @param folderName
+         * @return
+         */
         public File createDirectory(String folderName) {
             String downloads = System.getProperty("user.home") + "/Downloads/" + folderName;
             File directory = new File(downloads);
@@ -80,7 +101,9 @@ public class BatchImageServer {
             return directory;
         }
 
-        //saves and extracts the zip file
+        /**
+         * Saves and extracts received zip file
+         */
         public void saveZipFile(InputStream inputStream, File zipFile) throws IOException {
             //zip file saved from iPhone
             try (FileOutputStream outputStream = new FileOutputStream(zipFile)) {
@@ -97,7 +120,13 @@ public class BatchImageServer {
             System.out.println("finsihed extracting!");
         }
 
-        //sends a reply to iPhone indicating that the upload is finished
+        /**
+         * Sends a reply to iPhone indicating upload process has been successfully completed, or if there was an error.
+         * @param exchange
+         * @param statusCode
+         * @param response
+         * @throws IOException
+         */
         public void sendResponse(HttpExchange exchange,int statusCode,String response) throws IOException {
             byte[] responseBytes = response.getBytes();
             exchange.sendResponseHeaders(statusCode,responseBytes.length);

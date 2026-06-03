@@ -7,15 +7,18 @@ import java.io.*;
 import java.util.ArrayList;
 import java.util.Collections;
 
+
+/**
+ * Runs DA3 on the input JPEG to get raw depth maps, then calibrates this using the reference coin
+ * through image_dimensions. Outputs height maps in cm, corrected with the coin's known diameter.
+ */
 public class DepthPuller {
 
+    // HARDCODED paths, change this maybe
     public static final String PYTHON_EXECUTABLE = "/Users/deepacganesan/image_Depth/env/bin/python3";
     public static final String PYTHON_SCRIPT     = "/Users/deepacganesan/image_Depth/main.py";
-
     public static final float COIN_REAL_DIAMETER_CM = 2.426f;
     public static final float FALLBACK_FOCAL_PX = 2740.0f;
-
-    // ---- Persistent Python worker (loaded once, reused for all images) ----
     private static Process worker;
     private static BufferedWriter workerIn;
     private static BufferedReader workerOut;
@@ -30,7 +33,6 @@ public class DepthPuller {
         workerIn  = new BufferedWriter(new OutputStreamWriter(worker.getOutputStream()));
         workerOut = new BufferedReader(new InputStreamReader(worker.getInputStream()));
 
-        // Wait for the model to finish loading ("Waiting for jobs...").
         String line;
         while ((line = workerOut.readLine()) != null) {
             System.out.println("    [PY] " + line);
@@ -51,8 +53,6 @@ public class DepthPuller {
             worker = null; workerIn = null; workerOut = null;
         }
     }
-
-    // ---- Diagnostics from the most recent run() ----
     public float focalPx, deskDepthTrueCm, bgMedianDA3, scaleK, maxHeightCm;
 
     /** Output holder: calibrated height map + depth-corrected object dimensions (cm). */
@@ -65,6 +65,18 @@ public class DepthPuller {
         }
     }
 
+    /**
+     * Main pipeline for depth map, height map, and dimension extraction. Runs main pipeline methods in order
+     * and returns the final height map.
+     * @param jpegPath
+     * @param heicPath
+     * @param cannyMask
+     * @param ppi
+     * @param coinCutoffFullResX
+     * @return
+     * @throws IOException
+     * @throws InterruptedException
+     */
     public Result run(String jpegPath, String heicPath, BufferedImage cannyMask, double ppi, int coinCutoffFullResX)
             throws IOException, InterruptedException {
 
@@ -152,8 +164,7 @@ public class DepthPuller {
         Collections.sort(objDepths);
         float objMedianDepth = objDepths.get(objDepths.size() / 2);
 
-        // deskPpi was measured on the FULL-RES mask; convert bbox px (DA3 res) to full-res px.
-        double resScale = (double) cannyFullW / dw;   // see note below
+        double resScale = (double) cannyFullW / dw;
         double objPxW = (maxX - minX) * resScale;
         double objPxH = (maxY - minY) * resScale;
 
@@ -162,9 +173,16 @@ public class DepthPuller {
         return new double[]{ objPxW / objPpi, objPxH / objPpi };
     }
 
-    // set by scaleMaskToObjectFlags so correctedDimensionsCm knows the full-res width
     private int cannyFullW = 1;
 
+    /**
+     * Scales the canny mask to DA3 resolution, then returns a boolean 2D array of object versus background flags.
+     * @param mask
+     * @param dw
+     * @param dh
+     * @param coinCutoffFullResX
+     * @return
+     */
     private boolean[][] scaleMaskToObjectFlags(BufferedImage mask, int dw, int dh, int coinCutoffFullResX) {
         cannyFullW = mask.getWidth();
         BufferedImage scaled = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_RGB);
@@ -197,6 +215,12 @@ public class DepthPuller {
         return readRawDepthBinary(binPath);
     }
 
+    /**
+     * Reads the raw depth map output from DA3.
+     * @param binPath
+     * @return
+     * @throws IOException
+     */
     public static float[][] readRawDepthBinary(String binPath) throws IOException {
         try (DataInputStream dis = new DataInputStream(new BufferedInputStream(new FileInputStream(binPath)))) {
             int height = Integer.reverseBytes(dis.readInt());
@@ -211,6 +235,13 @@ public class DepthPuller {
         }
     }
 
+    /**
+     * Extracts the focal length from the HEIC metadata. Done with exiftool.
+     * @param heicPath
+     * @param workW
+     * @param workH
+     * @return
+     */
     public float resolveFocalPx(String heicPath, int workW, int workH) {
         if (heicPath == null) return FALLBACK_FOCAL_PX;
         try {
